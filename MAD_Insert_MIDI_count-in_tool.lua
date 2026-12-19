@@ -255,19 +255,39 @@ end
 local OS     = reaper.GetOS() or ""
 local IS_MAC = OS:find("OSX") ~= nil or OS:find("macOS") ~= nil
 
--- Initial position handed to gfx.init.
-local function initialWindowPos()
-  if reaper.JS_Window_GetViewportFromRect and not IS_MAC then
-    local mx, my = reaper.GetMousePosition()
-    local l, t, r, b = reaper.JS_Window_GetViewportFromRect(mx, my, mx + 1, my + 1, true)
-    if l and r and r > l then
-      return math.floor(l + ((r - l) - WINDOW_W) / 2 + 0.5),
-             math.floor(t + ((b - t) - WINDOW_H) / 2 + 0.5)
-    end
+-- Work area of the monitor containing the given screen rect.
+-- Uses REAPER's built-in my_getViewport (no extension needed), falling back
+-- to js_ReaScriptAPI if that is somehow missing.
+local function getScreenRect(x1, y1, x2, y2)
+  if reaper.my_getViewport then
+    local l, t, r, b = reaper.my_getViewport(0, 0, 0, 0, x1, y1, x2, y2, true)
+    if l and r and r ~= l then return l, t, r, b end
   end
-  -- Fallback: centre on the mouse cursor (works everywhere, no extension needed)
+  if reaper.JS_Window_GetViewportFromRect then
+    local l, t, r, b = reaper.JS_Window_GetViewportFromRect(x1, y1, x2, y2, true)
+    if l and r and r ~= l then return l, t, r, b end
+  end
+  return nil
+end
+
+-- Initial position handed to gfx.init: centre of the monitor under the mouse
+-- (i.e. where the user just launched the action).
+local function initialWindowPos()
   local mx, my = reaper.GetMousePosition()
-  if IS_MAC then return mx - WINDOW_W // 2, nil end
+  local l, t, r, b = getScreenRect(mx, my, mx + 1, my + 1)
+  if l then
+    local sw = r - l
+    local sh = math.abs(b - t)
+    local x = math.floor(l + (sw - WINDOW_W) / 2 + 0.5)
+    local y
+    if t > b then -- macOS: origin bottom-left, larger value = higher up
+      y = math.floor(t - (sh - WINDOW_H) / 2 + 0.5)
+    else
+      y = math.floor(t + (sh - WINDOW_H) / 2 + 0.5)
+    end
+    return x, y
+  end
+  -- Last resort: centre on the mouse cursor
   return math.max(0, mx - WINDOW_W // 2), math.max(0, my - WINDOW_H // 2)
 end
 
@@ -275,7 +295,7 @@ end
 -- title bar / borders, which gfx.init's client size doesn't know about).
 local function centerNativeWindow()
   if not (reaper.JS_Window_Find and reaper.JS_Window_GetRect
-      and reaper.JS_Window_SetPosition and reaper.JS_Window_GetViewportFromRect) then
+      and reaper.JS_Window_SetPosition) then
     return
   end
 
@@ -292,9 +312,9 @@ local function centerNativeWindow()
   -- Monitor: the one the user's mouse is on (where they just launched the
   -- action); fall back to the monitor the window is on.
   local mx, my = reaper.GetMousePosition()
-  local sl, st, sr, sb = reaper.JS_Window_GetViewportFromRect(mx, my, mx + 1, my + 1, true)
+  local sl, st, sr, sb = getScreenRect(mx, my, mx + 1, my + 1)
   if not sl then
-    sl, st, sr, sb = reaper.JS_Window_GetViewportFromRect(l, t, r, b, true)
+    sl, st, sr, sb = getScreenRect(l, t, r, b)
   end
   if not sl then return end
 
@@ -579,11 +599,7 @@ end
 -- OPEN WINDOW (already positioned at screen centre)
 ------------------------------------------------------------
 local startX, startY = initialWindowPos()
-if startX and startY then
-  gfx.init(TITLE, WINDOW_W, WINDOW_H, 0, startX, startY)
-else
-  gfx.init(TITLE, WINDOW_W, WINDOW_H, 0)
-end
+gfx.init(TITLE, WINDOW_W, WINDOW_H, 0, startX, startY)
 
 reaper.defer(guiLoop)
 reaper.defer(waitForDialog)
